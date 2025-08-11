@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>🗳 Live Voting — Color Theme (24) — Firebase</title>
+
+<!-- Firebase v8 -->
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+<!-- jsPDF for PDF export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+  :root{--bg:#eef4fb;--card:#fff;--accent:#2c3e50;}
+  body{font-family:Inter, "Segoe UI", Arial; background:var(--bg); margin:0; color:#102233;}
+  header{background:linear-gradient(90deg,#16243b,#27475e);color:#fff;padding:14px 12px;text-align:center;}
+  header h1{margin:0;font-size:18px;}
+  .top{display:flex;gap:8px;justify-content:center;padding:12px;flex-wrap:wrap;}
+  .btn{background:#2980b9;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600;}
+  .btn.warn{background:#e74c3c;}
+  .btn.secondary{background:#5b8def;}
+  .stats{max-width:1100px;margin:6px auto;text-align:center;padding:0 12px;color:#234;}
+  .grid-wrap{max-width:1100px;margin:12px auto;padding:0 12px;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;max-height:68vh;overflow:auto;padding:6px;}
+  .card{background:var(--card);border-radius:10px;box-shadow:0 8px 20px rgba(16,34,51,0.06);overflow:hidden;display:flex;flex-direction:column;}
+  .colorBox{height:120px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .colorBox div{font-weight:800;padding:8px 10px;border-radius:6px}
+  .meta{padding:10px;text-align:center}
+  .name{font-weight:700;outline:none;cursor:text;}
+  .votes{margin-top:6px;color:#0b76b5;font-weight:700}
+  .editRow{display:flex;gap:8px;justify-content:center;padding:8px;border-top:1px solid #f0f3f6}
+  .small{font-size:13px;color:#60718a}
+  .final{max-width:1100px;margin:14px auto;padding:12px}
+  textarea{width:100%;height:80px;padding:8px;border-radius:6px;border:1px solid #d9e2ea}
+  /* modal */
+  .modal-back{position:fixed;inset:0;background:rgba(10,20,30,0.45);display:none;align-items:center;justify-content:center;z-index:60}
+  .modal{background:#fff;padding:18px;border-radius:10px;max-width:640px;width:92%;box-shadow:0 12px 40px rgba(0,0,0,0.25)}
+  .closeBtn{background:#c0392b;padding:8px 10px;border-radius:6px;color:#fff;border:none;cursor:pointer}
+  @media (max-width:520px){ .colorBox{height:100px} }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🗳 Live Voting — Color Theme (24) — Firebase</h1>
+</header>
+
+<div class="top">
+  <button class="btn" onclick="createCandidatesConfirm()">Create/Overwrite 24 Candidates</button>
+  <button class="btn warn" onclick="resetAllVotes()">Reset All Votes</button>
+  <button class="btn secondary" onclick="finalizeAndDownloadPDF()">Show & Download Final Result (PDF)</button>
+</div>
+
+<div class="stats" id="stats">Total Votes: 0 &nbsp;|&nbsp; Majority: 0 &nbsp;|&nbsp; Leading: —</div>
+
+<div class="grid-wrap">
+  <div id="grid" class="grid">Loading candidates…</div>
+</div>
+
+<div class="final">
+  <h3>Final Result Note</h3>
+  <textarea id="finalNote" placeholder="Write final note here..."></textarea>
+  <div style="text-align:right;margin-top:8px">
+    <button class="btn" onclick="saveFinalNote()">Save Note</button>
+  </div>
+  <div id="blog" style="margin-top:12px"></div>
+</div>
+
+<!-- modal for displaying final HTML result -->
+<div id="modalBack" class="modal-back"><div id="modal" class="modal"></div></div>
+
+<script>
+/* ==================== Firebase config ==================== */
+/* YOUR config (you already gave) */
+const firebaseConfig = {
+  apiKey: "AIzaSyBw9UXfEJ2Q6JeRf-3E4E344XJspXZSnUQ",
+  authDomain: "colours-evm.firebaseapp.com",
+  databaseURL: "https://colours-evm-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "colours-evm",
+  storageBucket: "colours-evm.firebasestorage.app",
+  messagingSenderId: "749108834895",
+  appId: "1:749108834895:web:15043d0abc9f8c763ab03a"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+/* ==================== Helpers ==================== */
+function contrastColor(hex){
+  if(!hex) return '#000';
+  const c = hex.replace('#','');
+  const r = parseInt(c.length===3? c[0]+c[0] : c.substring(0,2),16);
+  const g = parseInt(c.length===3? c[1]+c[1] : c.substring(2,4),16);
+  const b = parseInt(c.length===3? c[2]+c[2] : c.substring(4,6),16);
+  const yiq = ((r*299)+(g*587)+(b*114))/1000;
+  return yiq >= 128 ? '#000' : '#fff';
+}
+
+/* ==================== Candidate init (palette) ==================== */
+const defaultPalette = [
+  "#FF6B6B","#FF8C42","#FFD93D","#6BCB77","#4D96FF","#845EC2",
+  "#00C9A7","#FF9AA2","#FFB86B","#A0E7E5","#B39CD0","#C9B6E6",
+  "#F67280","#F8B195","#355C7D","#2A9D8F","#E76F51","#F4A261",
+  "#2E86AB","#8FD8D2","#D4A5A5","#B2B1CF","#9AD0EC","#F6C6EA"
+];
+
+function createCandidatesOverwrite(){
+  for(let i=1;i<=24;i++){
+    db.ref('candidates/'+i).set({
+      id: i,
+      name: 'Candidate ' + i,
+      votes: 0,
+      color: defaultPalette[(i-1) % defaultPalette.length]
+    });
+  }
+  alert('24 candidates created/overwritten in Firebase.');
+}
+function createCandidatesConfirm(){
+  if(confirm('Create/overwrite 24 candidates in Firebase? This will overwrite existing candidate entries.')) createCandidatesOverwrite();
+}
+
+/* ==================== Realtime rendering ==================== */
+const grid = document.getElementById('grid');
+const statsEl = document.getElementById('stats');
+const blog = document.getElementById('blog');
+const modalBack = document.getElementById('modalBack');
+const modal = document.getElementById('modal');
+
+// Auto-create candidates if missing (run once)
+db.ref('candidates').once('value').then(snap=>{
+  if(!snap.exists()){
+    console.log('No candidates found in DB — creating defaults.');
+    createCandidatesOverwrite();
+  }
+}).catch(e=>console.error('init-check error', e));
+
+// Listen for candidates changes
+db.ref('candidates').on('value', snap=>{
+  const data = snap.val();
+  if(!data){
+    grid.innerHTML = "No candidates found. Click 'Create/Overwrite 24 Candidates'.";
+    statsEl.innerText = 'Total Votes: 0 | Majority: 0 | Leading: —';
+    return;
+  }
+  renderGrid(data);
+  updateStats(data);
+});
+
+// Listen for finalNote changes
+db.ref('finalNote').on('value', s => {
+  document.getElementById('finalNote').value = s.val() || '';
+});
+
+// Listen for finalResult saved in DB -> prepend to blog
+db.ref('finalResult').on('value', s => {
+  const fr = s.val();
+  if(!fr) return;
+  // show as a post (only latest stored will be shown once)
+  const post = document.createElement('div');
+  post.innerHTML = `<div style="background:#fff;padding:12px;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,0.06);margin-bottom:12px">
+    <h4 style="margin:0 0 6px">${fr.title}</h4><div style="color:#556">${fr.time} · Total votes: ${fr.total}</div>
+    <div style="margin-top:8px">${fr.html}</div></div>`;
+  blog.prepend(post);
+});
+
+/* Render grid */
+function renderGrid(data){
+  grid.innerHTML = '';
+  const ids = Object.keys(data).sort((a,b)=> Number(a)-Number(b));
+  ids.forEach(id=>{
+    const c = data[id];
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    // color box (click to vote) — only this area triggers vote
+    const colorBox = document.createElement('div');
+    colorBox.className = 'colorBox';
+    colorBox.style.background = c.color || '#ccc';
+    colorBox.title = 'Click to vote';
+    const txt = document.createElement('div');
+    txt.style.color = contrastColor(c.color || '#fff');
+    txt.textContent = c.name || `Candidate ${id}`;
+    colorBox.appendChild(txt);
+    colorBox.addEventListener('click', (e)=> { e.stopPropagation(); vote(id); });
+
+    // meta area (name editable)
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'name';
+    nameEl.contentEditable = true;
+    nameEl.spellcheck = false;
+    nameEl.innerText = c.name || `Candidate ${id}`;
+    nameEl.title = 'Click to edit name; press outside box to save';
+    // on blur, update DB
+    nameEl.addEventListener('blur', ()=> {
+      const newName = nameEl.innerText.trim() || (`Candidate ${id}`);
+      db.ref('candidates/'+id).update({ name: newName }).then(()=> console.log('Name updated', id, newName));
+    });
+    // prevent Enter key adding newline in contentEditable; blur on Enter
+    nameEl.addEventListener('keydown', (ev)=> {
+      if(ev.key === 'Enter'){ ev.preventDefault(); nameEl.blur(); }
+    });
+
+    const votesEl = document.createElement('div');
+    votesEl.className = 'votes';
+    votesEl.innerText = (c.votes||0) + ' votes';
+
+    meta.appendChild(nameEl);
+    meta.appendChild(votesEl);
+
+    // edit row (change color)
+    const editRow = document.createElement('div');
+    editRow.className = 'editRow';
+    const colorBtn = document.createElement('button');
+    colorBtn.className = 'btn';
+    colorBtn.style.padding = '6px 8px';
+    colorBtn.style.background = '#6c7a89';
+    colorBtn.innerText = 'Edit Color';
+    colorBtn.addEventListener('click', (e)=> {
+      e.stopPropagation();
+      const newCol = prompt('Enter color hex (e.g. #ff6b6b):', c.color || '#cccccc');
+      if(newCol && /^#([0-9A-F]{3}){1,2}$/i.test(newCol.trim())){
+        db.ref('candidates/'+id).update({ color: newCol.trim() });
+      } else if(newCol !== null) alert('Invalid hex color. Example: #ff6b6b');
+    });
+    editRow.appendChild(colorBtn);
+
+    card.appendChild(colorBox);
+    card.appendChild(meta);
+    card.appendChild(editRow);
+    grid.appendChild(card);
+  });
+}
+
+/* Vote (transaction-safe) */
+function vote(id){
+  console.log('Voting for', id);
+  const ref = db.ref('candidates/'+id+'/votes');
+  ref.transaction(current => (current || 0) + 1, (err, committed, snapshot) => {
+    if(err) console.error('Transaction error', err);
+    else if(!committed) console.log('Transaction not committed');
+    else console.log('Vote committed for', id, 'new:', snapshot.val());
+  });
+}
+
+/* Reset all votes */
+function resetAllVotes(){
+  if(!confirm('Reset all votes to 0?')) return;
+  db.ref('candidates').once('value').then(snap=>{
+    snap.forEach(child=>{
+      db.ref('candidates/'+child.key+'/votes').set(0);
+    });
+    console.log('All votes set to 0');
+  });
+}
+
+/* Stats */
+function updateStats(data){
+  const arr = Object.values(data);
+  const total = arr.reduce((s,x)=> s + (x.votes||0), 0);
+  const majority = Math.floor(total/2) + 1;
+  let max = -1; arr.forEach(x=>{ if((x.votes||0) > max) max = x.votes||0; });
+  const leaders = arr.filter(x => (x.votes||0) === max && max>0);
+  let leadText = '—';
+  if(total === 0) leadText = '—';
+  else if(leaders.length === 1) leadText = `${leaders[0].name} (${max} votes)`;
+  else leadText = `Tie (${max} votes)`;
+  statsEl.innerText = `Total Votes: ${total} | Majority: ${majority} | Leading: ${leadText}`;
+}
+
+/* Finalize & Download PDF (all candidates + winner) */
+async function finalizeAndDownloadPDF(){
+  const snap = await db.ref('candidates').once('value');
+  const data = snap.val();
+  if(!data) return alert('No candidates found.');
+  const list = Object.keys(data).map(k=> data[k]).sort((a,b)=> (b.votes||0) - (a.votes||0));
+  const total = list.reduce((s,x)=> s + (x.votes||0), 0);
+  if(total === 0) return alert('No votes yet — cannot finalize.');
+  const top = list[0].votes || 0;
+  const winners = list.filter(x => (x.votes||0) === top);
+  const now = new Date();
+  const time = now.toLocaleString();
+  const title = winners.length === 1 ? `Winner: ${winners[0].name} — ${top} votes` : `Tie: ${winners.map(w=>w.name).join(' & ')} — ${top} votes each`;
+
+  // build HTML for modal & DB
+  const rows = list.map((c,i)=> `<tr><td style="padding:6px 8px">${i+1}</td><td style="padding:6px 8px"><div style="width:36px;height:22px;background:${c.color};border-radius:4px"></div></td><td style="padding:6px 8px">${c.name}</td><td style="padding:6px 8px">${c.votes||0}</td></tr>`).join('');
+  const html = `<div>Total votes: ${total}</div><div style="margin-top:8px;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr style="background:#f6f9fc"><th>#</th><th></th><th>Candidate</th><th>Votes</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+
+  // save finalResult to DB
+  await db.ref('finalResult').set({ title, html, total, time });
+
+  // show modal
+  showModal(title, html, time);
+
+  // generate PDF using jsPDF
+  try{
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({unit:'pt', format:'a4'});
+    doc.setFontSize(18);
+    doc.text('Final Voting Results', 40, 40);
+    doc.setFontSize(12);
+    doc.text(`Result: ${title}`, 40, 70);
+    doc.text(`Date: ${time}`, 40, 90);
+    // write table lines — keep simple text for reliability
+    let y = 120;
+    list.forEach((c,i)=>{
+      doc.text(`${i+1}. ${c.name} — ${c.votes||0} votes`, 40, y);
+      y += 16;
+      if(y > 750){ doc.addPage(); y = 40; }
+    });
+    doc.save('final-result.pdf');
+  }catch(err){
+    console.error('PDF error', err);
+    alert('Could not generate PDF: ' + (err.message || err));
+  }
+}
+
+/* Save final note */
+function saveFinalNote(){
+  const txt = document.getElementById('finalNote').value;
+  db.ref('finalNote').set(txt).then(()=> alert('Final note saved.'));
+}
+
+/* Modal show */
+function showModal(title, html, time){
+  modal.innerHTML = `<h3 style="margin:0 0 8px">${title}</h3><div style="color:#556;margin-bottom:8px">${time}</div>${html}<div style="text-align:right;margin-top:10px"><button class="closeBtn">Close</button></div>`;
+  modalBack.style.display = 'flex';
+  modal.querySelector('.closeBtn').onclick = ()=> modalBack.style.display = 'none';
+  modalBack.onclick = (e)=> { if(e.target === modalBack) modalBack.style.display = 'none'; };
+}
+
+/* Expose some functions for buttons (global) */
+window.createCandidatesConfirm = createCandidatesConfirm;
+window.resetAllVotes = resetAllVotes;
+window.finalizeAndDownloadPDF = finalizeAndDownloadPDF;
+window.saveFinalNote = saveFinalNote;
+window.vote = vote; // not necessary but available
+window.db = db; // for debugging in console
+
+</script>
+</body>
+</html>
